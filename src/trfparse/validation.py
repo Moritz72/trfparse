@@ -1,0 +1,190 @@
+from collections.abc import Mapping
+
+from trfparse.layout import DEFAULT_POINTS
+from trfparse.model import (
+    Color,
+    ConsistencyError,
+    Player,
+    Result,
+    RoundResult,
+    Tournament,
+)
+
+_GAMES = frozenset(
+    {
+        Result.WIN,
+        Result.DRAW,
+        Result.LOSS,
+        Result.UNRATED_WIN,
+        Result.UNRATED_DRAW,
+        Result.UNRATED_LOSS,
+    }
+)
+_BYES = frozenset(
+    {
+        Result.HALF_POINT_BYE,
+        Result.FULL_POINT_BYE,
+        Result.PAIRING_ALLOCATED_BYE,
+        Result.ZERO_POINT_BYE,
+    }
+)
+# Results that two opponents can report for the same game
+_COMPATIBLE = frozenset(
+    {
+        (Result.FORFEIT_WIN, Result.FORFEIT_LOSS),
+        (Result.FORFEIT_LOSS, Result.FORFEIT_WIN),
+        (Result.FORFEIT_LOSS, Result.FORFEIT_LOSS),
+        (Result.UNRATED_WIN, Result.UNRATED_LOSS),
+        (Result.UNRATED_LOSS, Result.UNRATED_WIN),
+        (Result.UNRATED_DRAW, Result.UNRATED_DRAW),
+        (Result.WIN, Result.LOSS),
+        (Result.LOSS, Result.WIN),
+        (Result.DRAW, Result.DRAW),
+    }
+)
+# Scoring codes of results that do not depend on the colour
+_FIXED_CODES = {
+    Result.FORFEIT_WIN: "FW",
+    Result.FORFEIT_LOSS: "FL",
+    Result.HALF_POINT_BYE: "HPB",
+    Result.FULL_POINT_BYE: "FPB",
+    Result.PAIRING_ALLOCATED_BYE: "PAB",
+    Result.ZERO_POINT_BYE: "ZPB",
+}
+# Scoring codes of results that do depend on the colour
+_GAME_CODES = {
+    Result.WIN: ("WW", "BW"),
+    Result.UNRATED_WIN: ("WW", "BW"),
+    Result.DRAW: ("WD", "BD"),
+    Result.UNRATED_DRAW: ("WD", "BD"),
+    Result.LOSS: ("WL", "BL"),
+    Result.UNRATED_LOSS: ("WL", "BL"),
+}
+
+
+def validate(tournament: Tournament) -> None:
+    """Raise a ConsistencyError if the players and results contradict each other."""
+    _check_round_count(tournament)
+    _check_numbers(tournament.players)
+    _check_round_shapes(tournament.players)
+    _check_points(tournament)
+    _check_games(tournament.players)
+
+
+def _check_round_count(tournament: Tournament) -> None:
+    """Check that no player has more results than the tournament has rounds."""
+    if tournament.rounds is None:
+        return
+    for player in tournament.players:
+        if len(player.rounds) > tournament.rounds:
+            msg = f"Starting number '{player.number}' has too many results"
+            raise ConsistencyError(msg)
+
+
+def _check_numbers(players: list[Player]) -> None:
+    """Check that the starting numbers are 1 to the number of players."""
+    numbers = {player.number for player in players}
+    for expected in range(1, len(players) + 1):
+        if expected not in numbers:
+            msg = f"Starting number '{expected}' is missing"
+            raise ConsistencyError(msg)
+
+
+def _shape_problem(round_result: RoundResult) -> str | None:
+    """Describe what is wrong with the fields of a round, if anything."""
+    if round_result.result in _GAMES and (
+        round_result.opponent is None or round_result.color is None
+    ):
+        return "a played game needs an opponent and a colour"
+    if round_result.result in _BYES and round_result.color is not None:
+        return "a bye must not have a colour"
+    return None
+
+
+def _check_round_shapes(players: list[Player]) -> None:
+    """Check that games have an opponent and a colour and that byes have no colour."""
+    for player in players:
+        for index, round_result in enumerate(player.rounds, start=1):
+            if (problem := _shape_problem(round_result)) is not None:
+                msg = (
+                    f"Invalid round {index} of starting number "
+                    f"'{player.number}': {problem}"
+                )
+                raise ConsistencyError(msg)
+
+
+def _points_times_ten(
+    result: Result, color: Color | None, scoring: Mapping[str, float]
+) -> int:
+    """Return the points awarded for a result, times ten."""
+    if result in _FIXED_CODES:
+        code = _FIXED_CODES[result]
+    else:
+        white, black = _GAME_CODES[result]
+        code = white if color is Color.WHITE else black
+    return round(scoring.get(code, DEFAULT_POINTS[code]) * 10)
+
+
+def _format_times_ten(value: int) -> str:
+    """Format points that are given times ten."""
+    return f"{value // 10}.{value % 10}"
+
+
+def _check_points(tournament: Tournament) -> None:
+    """Check that the points of every player match the sum over their results."""
+    for player in tournament.players:
+        calculated = sum(
+            _points_times_ten(
+                round_result.result, round_result.color, tournament.scoring
+            )
+            for round_result in player.rounds
+            if round_result.result is not None
+        )
+        expected = round(player.points * 10)
+        if calculated != expected:
+            msg = (
+                f"Calculated points for starting number '{player.number}' "
+                f"as {_format_times_ten(calculated)}, "
+                f"expected {_format_times_ten(expected)}"
+            )
+            raise ConsistencyError(msg)
+
+
+def _check_games(players: list[Player]) -> None:
+    """Check that both opponents of every game report the same game."""
+    by_number = {player.number: player for player in players}
+    for player in players:
+        for index, round_result in enumerate(player.rounds):
+            if (
+                round_result.opponent is None
+                or round_result.result in _BYES
+                or round_result.result is None
+            ):
+                continue
+            suffix = (
+                f"for the game between starting numbers '{player.number}' "
+                f"and '{round_result.opponent}' in round {index + 1}"
+            )
+            opponent = by_number.get(round_result.opponent)
+            if opponent is None:
+                msg = f"Unknown opponent {suffix}"
+                raise ConsistencyError(msg)
+            if index >= len(opponent.rounds) or opponent.rounds[index].result is None:
+                msg = f"Missing entry {suffix}"
+                raise ConsistencyError(msg)
+            _check_game(player, round_result, opponent.rounds[index], suffix)
+
+
+def _check_game(
+    player: Player, own: RoundResult, other: RoundResult, suffix: str
+) -> None:
+    """Check one game from the point of view of one of its players."""
+    if other.opponent != player.number:
+        msg = f"Mismatched opponent entries {suffix}"
+        raise ConsistencyError(msg)
+    if (own.result, other.result) not in _COMPATIBLE:
+        msg = f"Incompatible result entries {suffix}"
+        raise ConsistencyError(msg)
+    if own.color == other.color:
+        msg = f"Incompatible color entries {suffix}"
+        raise ConsistencyError(msg)

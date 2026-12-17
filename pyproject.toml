@@ -1,0 +1,48 @@
+[project]
+name = "trfparse"
+version = "0.1.0"
+description = "Parser and writer for TRF(x) and TRF26 files"
+readme = "README.md"
+authors = [{ name = "Moritz Eckert", email = "MoritzEckert@web.de" }]
+license = "MIT"
+keywords = ["pairing", "chess", "tournament"]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Moritz72/trfparse"
+Repository = "https://github.com/Moritz72/trfparse"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest", "ruff", "ty"]
+
+[tool.ruff]
+target-version = "py311"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D100",    # module docstring
+    "D104",    # package docstring
+    "D203",    # blank line before class
+    "D212",    # multi line summary first line
+    "COM812",  # trailing comma
+    "CPY",     # copyright
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.rules]
+all = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

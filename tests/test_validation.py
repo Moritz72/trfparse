@@ -3,11 +3,14 @@ from collections.abc import Callable
 import pytest
 
 from trfparse import (
+    Acceleration,
     Color,
     ConsistencyError,
+    ForbiddenGroup,
     Player,
     Result,
     RoundResult,
+    Team,
     Tournament,
     TrfError,
     loads,
@@ -35,7 +38,7 @@ def tournament() -> Tournament:
                 points=1.0,
                 rounds=[
                     RoundResult(1, Color.BLACK, Result.LOSS),
-                    RoundResult(None, None, Result.PAIRING_ALLOCATED_BYE),
+                    RoundResult(0, None, Result.PAIRING_ALLOCATED_BYE),
                 ],
             ),
             Player(
@@ -43,7 +46,7 @@ def tournament() -> Tournament:
                 "Three",
                 points=1.5,
                 rounds=[
-                    RoundResult(None, None, Result.PAIRING_ALLOCATED_BYE),
+                    RoundResult(0, None, Result.PAIRING_ALLOCATED_BYE),
                     RoundResult(1, Color.WHITE, Result.DRAW),
                 ],
             ),
@@ -91,7 +94,7 @@ def test_unopposed_forfeit_and_blank_rounds_are_valid() -> None:
                 "One",
                 points=1.0,
                 rounds=[
-                    RoundResult(None, None, Result.FORFEIT_WIN),
+                    RoundResult(0, None, Result.FORFEIT_WIN),
                     RoundResult(),
                 ],
             )
@@ -128,6 +131,38 @@ def test_unknown_number_of_rounds_is_not_checked() -> None:
     open_ended = tournament()
     open_ended.rounds = None
     validate(open_ended)
+
+
+def test_accelerations_without_round_count_only_need_positive_rounds() -> None:
+    """Without a round count there is no upper limit for round numbers."""
+    open_ended = tournament()
+    open_ended.rounds = None
+    open_ended.accelerations = [Acceleration(1, 50, 1.0)]
+    validate(open_ended)
+    open_ended.accelerations = [Acceleration(1, 0, 1.0)]
+    with pytest.raises(ConsistencyError, match="invalid round 0"):
+        validate(open_ended)
+
+
+def test_references_to_players_and_teams_are_valid() -> None:
+    """Accelerations and forbidden groups may refer to teams or players."""
+    referenced = tournament()
+    referenced.teams = [Team(1, "Team One", [1, 2])]
+    referenced.accelerations = [Acceleration(1, 1, 1.0), Acceleration(3, 2, 0.5)]
+    referenced.forbidden_groups = [
+        ForbiddenGroup((1, 2)),
+        ForbiddenGroup((1, 3), 1, 2),
+    ]
+    validate(referenced)
+
+
+def test_missing_opponent_is_zero() -> None:
+    """A round without opponent uses 0 rather than None."""
+    assert RoundResult().opponent == 0
+    assert loads(
+        "001    1      Player 1"
+        "                                                           1.0    1     0 - U"
+    ).players[0].rounds == [RoundResult(0, None, Result.PAIRING_ALLOCATED_BYE)]
 
 
 def too_many_results(subject: Tournament) -> None:
@@ -190,14 +225,69 @@ def game_without_colour(subject: Tournament) -> None:
 
 def game_without_opponent(subject: Tournament) -> None:
     """Remove the opponent of a played game."""
-    subject.players[0].rounds[0] = RoundResult(None, Color.WHITE, Result.WIN)
+    subject.players[0].rounds[0] = RoundResult(0, Color.WHITE, Result.WIN)
 
 
 def bye_with_colour(subject: Tournament) -> None:
     """Give a bye a colour."""
     subject.players[1].rounds[1] = RoundResult(
-        None, Color.WHITE, Result.PAIRING_ALLOCATED_BYE
+        0, Color.WHITE, Result.PAIRING_ALLOCATED_BYE
     )
+
+
+def bye_with_opponent(subject: Tournament) -> None:
+    """Give a bye an opponent."""
+    subject.players[1].rounds[1] = RoundResult(3, None, Result.PAIRING_ALLOCATED_BYE)
+
+
+def negative_opponent(subject: Tournament) -> None:
+    """Give a player a negative opponent number."""
+    subject.players[0].rounds[0] = RoundResult(-2, Color.WHITE, Result.WIN)
+
+
+def self_opponent(subject: Tournament) -> None:
+    """Let a player play against themselves."""
+    subject.players[0].rounds[0] = RoundResult(1, Color.WHITE, Result.WIN)
+
+
+def team_with_unknown_player(subject: Tournament) -> None:
+    """Add a team that has a member nobody registered."""
+    subject.teams = [Team(1, "Team One", [1, 2, 7])]
+
+
+def acceleration_round_zero(subject: Tournament) -> None:
+    """Accelerate a player in round 0."""
+    subject.accelerations = [Acceleration(1, 0, 1.0)]
+
+
+def acceleration_after_last_round(subject: Tournament) -> None:
+    """Accelerate a player in a round that does not exist."""
+    subject.accelerations = [Acceleration(1, 3, 1.0)]
+
+
+def acceleration_unknown_number(subject: Tournament) -> None:
+    """Accelerate somebody who does not exist."""
+    subject.accelerations = [Acceleration(9, 1, 1.0)]
+
+
+def forbidden_unknown_number(subject: Tournament) -> None:
+    """Forbid a pairing with somebody who does not exist."""
+    subject.forbidden_groups = [ForbiddenGroup((1, 9))]
+
+
+def forbidden_first_round_zero(subject: Tournament) -> None:
+    """Start a forbidden group before the first round."""
+    subject.forbidden_groups = [ForbiddenGroup((1, 2), 0, 2)]
+
+
+def forbidden_after_last_round(subject: Tournament) -> None:
+    """End a forbidden group after the last round."""
+    subject.forbidden_groups = [ForbiddenGroup((1, 2), 1, 3)]
+
+
+def forbidden_reversed_rounds(subject: Tournament) -> None:
+    """Let a forbidden group end before it starts."""
+    subject.forbidden_groups = [ForbiddenGroup((1, 2), 2, 1)]
 
 
 @pytest.mark.parametrize(
@@ -269,6 +359,56 @@ def bye_with_colour(subject: Tournament) -> None:
         (
             bye_with_colour,
             "Invalid round 2 of starting number '2': a bye must not have a colour",
+        ),
+        (
+            bye_with_opponent,
+            "Invalid round 2 of starting number '2': a bye must not have an opponent",
+        ),
+        (
+            negative_opponent,
+            (
+                "Invalid round 1 of starting number '1': "
+                "an opponent number must not be negative"
+            ),
+        ),
+        (
+            self_opponent,
+            (
+                "Invalid round 1 of starting number '1': "
+                "a player cannot play against themselves"
+            ),
+        ),
+        (
+            team_with_unknown_player,
+            "Team '1' refers to unknown starting number '7'",
+        ),
+        (
+            acceleration_round_zero,
+            "Acceleration for starting number '1' refers to invalid round 0",
+        ),
+        (
+            acceleration_after_last_round,
+            "Acceleration for starting number '1' refers to invalid round 3",
+        ),
+        (
+            acceleration_unknown_number,
+            "Acceleration in round 1 refers to unknown starting number '9'",
+        ),
+        (
+            forbidden_unknown_number,
+            "Forbidden group refers to unknown starting number '9'",
+        ),
+        (
+            forbidden_first_round_zero,
+            "Forbidden group refers to invalid round 0",
+        ),
+        (
+            forbidden_after_last_round,
+            "Forbidden group refers to invalid round 3",
+        ),
+        (
+            forbidden_reversed_rounds,
+            "Forbidden group has its first round 2 after its last round 1",
         ),
     ],
 )

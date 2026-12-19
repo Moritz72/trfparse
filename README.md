@@ -40,6 +40,9 @@ dump(tournament_16, Path("tournament.trfx"), Format.TRFX)
 
 - a player has more results than the tournament has rounds (skipped if the number of rounds is unknown),
 - the starting numbers are not 1 to the number of players,
-- a played game has no opponent or colour, or a bye has a colour,
+- a played game has no opponent or colour, a bye has a colour or an opponent, an opponent number is negative, or a player is their own opponent,
 - the points of a player differ from the sum over their results, using the scoring system of the tournament (blank results count as nothing),
-- the opponents disagree on a game: the opponent is unknown, has no entry, names somebody else, reports an incompatible result, or has the same colour. Games without an opponent, such as unopposed forfeits, and byes are not checked.
+- the opponents disagree on a game: the opponent is unknown, has no entry, names somebody else, reports an incompatible result, or has the same colour. Games without an opponent, such as unopposed forfeits, and byes are not checked,
+- a team lists a player that does not exist,
+- an acceleration refers to a round below 1 or beyond the number of rounds (the upper limit is skipped if the number of rounds is unknown), or to a starting number that is neither a player nor a team,
+- a forbidden group refers to an unknown starting number or an invalid round, or its first round is after its last round.

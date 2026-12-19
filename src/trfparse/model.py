@@ -36,9 +36,9 @@ class Result(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class RoundResult:
-    """One round of a player."""
+    """One round of a player; an opponent of 0 means there is none (e.g. a bye)."""
 
-    opponent: int | None = None
+    opponent: int = 0
     color: Color | None = None
     result: Result | None = None
 

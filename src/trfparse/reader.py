@@ -157,7 +157,7 @@ def _read_round(chunk: str) -> RoundResult:
     """Read the opponent, colour and result of one round."""
     result = cut(chunk, ROUND_RESULT).upper()
     return RoundResult(
-        opponent=optional_int(cut(chunk, ROUND_OPPONENT)) or None,
+        opponent=optional_int(cut(chunk, ROUND_OPPONENT)) or 0,
         color=_COLORS.get(cut(chunk, ROUND_COLOR).lower()),
         result=Result(result) if result else None,
     )

@@ -28,6 +28,8 @@ _BYES = frozenset(
         Result.ZERO_POINT_BYE,
     }
 )
+# Opponent number of a round without an opponent
+_NO_OPPONENT = 0
 # Results that two opponents can report for the same game
 _COMPATIBLE = frozenset(
     {
@@ -69,6 +71,9 @@ def validate(tournament: Tournament) -> None:
     _check_round_shapes(tournament.players)
     _check_points(tournament)
     _check_games(tournament.players)
+    _check_teams(tournament)
+    _check_accelerations(tournament)
+    _check_forbidden_groups(tournament)
 
 
 def _check_round_count(tournament: Tournament) -> None:
@@ -90,22 +95,28 @@ def _check_numbers(players: list[Player]) -> None:
             raise ConsistencyError(msg)
 
 
-def _shape_problem(round_result: RoundResult) -> str | None:
+def _shape_problem(number: int, round_result: RoundResult) -> str | None:
     """Describe what is wrong with the fields of a round, if anything."""
+    if round_result.opponent < 0:
+        return "an opponent number must not be negative"
+    if round_result.opponent == number:
+        return "a player cannot play against themselves"
     if round_result.result in _GAMES and (
-        round_result.opponent is None or round_result.color is None
+        round_result.opponent == _NO_OPPONENT or round_result.color is None
     ):
         return "a played game needs an opponent and a colour"
+    if round_result.result in _BYES and round_result.opponent != _NO_OPPONENT:
+        return "a bye must not have an opponent"
     if round_result.result in _BYES and round_result.color is not None:
         return "a bye must not have a colour"
     return None
 
 
 def _check_round_shapes(players: list[Player]) -> None:
-    """Check that games have an opponent and a colour and that byes have no colour."""
+    """Check that the opponent and colour of every round fit its result."""
     for player in players:
         for index, round_result in enumerate(player.rounds, start=1):
-            if (problem := _shape_problem(round_result)) is not None:
+            if (problem := _shape_problem(player.number, round_result)) is not None:
                 msg = (
                     f"Invalid round {index} of starting number "
                     f"'{player.number}': {problem}"
@@ -156,7 +167,7 @@ def _check_games(players: list[Player]) -> None:
     for player in players:
         for index, round_result in enumerate(player.rounds):
             if (
-                round_result.opponent is None
+                round_result.opponent == _NO_OPPONENT
                 or round_result.result in _BYES
                 or round_result.result is None
             ):
@@ -188,3 +199,76 @@ def _check_game(
     if own.color == other.color:
         msg = f"Incompatible color entries {suffix}"
         raise ConsistencyError(msg)
+
+
+def _known_numbers(tournament: Tournament) -> set[int]:
+    """Return the numbers that accelerations and forbidden groups can refer to."""
+    return {player.number for player in tournament.players} | {
+        team.number for team in tournament.teams
+    }
+
+
+def _is_valid_round(round_number: int, tournament: Tournament) -> bool:
+    """Check a round number against the number of rounds, if that is known."""
+    return round_number >= 1 and (
+        tournament.rounds is None or round_number <= tournament.rounds
+    )
+
+
+def _check_teams(tournament: Tournament) -> None:
+    """Check that the members of every team are players of the tournament."""
+    players = {player.number for player in tournament.players}
+    for team in tournament.teams:
+        for number in team.players:
+            if number not in players:
+                msg = (
+                    f"Team '{team.number}' refers to unknown starting number '{number}'"
+                )
+                raise ConsistencyError(msg)
+
+
+def _check_accelerations(tournament: Tournament) -> None:
+    """Check that accelerations refer to existing rounds and players or teams."""
+    known = _known_numbers(tournament)
+    for acceleration in tournament.accelerations:
+        if not _is_valid_round(acceleration.round_number, tournament):
+            msg = (
+                f"Acceleration for starting number '{acceleration.number}' "
+                f"refers to invalid round {acceleration.round_number}"
+            )
+            raise ConsistencyError(msg)
+        if acceleration.number not in known:
+            msg = (
+                f"Acceleration in round {acceleration.round_number} "
+                f"refers to unknown starting number '{acceleration.number}'"
+            )
+            raise ConsistencyError(msg)
+
+
+def _check_forbidden_groups(tournament: Tournament) -> None:
+    """Check that forbidden groups refer to existing rounds and players or teams."""
+    known = _known_numbers(tournament)
+    for group in tournament.forbidden_groups:
+        for number in group.numbers:
+            if number not in known:
+                msg = f"Forbidden group refers to unknown starting number '{number}'"
+                raise ConsistencyError(msg)
+        rounds = [
+            round_number
+            for round_number in (group.first_round, group.last_round)
+            if round_number is not None
+        ]
+        for round_number in rounds:
+            if not _is_valid_round(round_number, tournament):
+                msg = f"Forbidden group refers to invalid round {round_number}"
+                raise ConsistencyError(msg)
+        if (
+            group.first_round is not None
+            and group.last_round is not None
+            and group.first_round > group.last_round
+        ):
+            msg = (
+                f"Forbidden group has its first round {group.first_round} "
+                f"after its last round {group.last_round}"
+            )
+            raise ConsistencyError(msg)

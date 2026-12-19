@@ -160,7 +160,7 @@ def _round_text(round_result: RoundResult) -> str:
     color = round_result.color.value if round_result.color is not None else "-"
     result = round_result.result.value if round_result.result is not None else " "
     return place(
-        right(ROUND_OPPONENT, f"{round_result.opponent or 0:04d}"),
+        right(ROUND_OPPONENT, f"{round_result.opponent:04d}"),
         left(ROUND_COLOR, color),
         left(ROUND_RESULT, result),
     )

@@ -157,10 +157,11 @@ def _round_text(round_result: RoundResult) -> str:
     """Return the text of a round in a player record."""
     if round_result == RoundResult():
         return ""
+    opponent = "0000" if round_result.opponent == 0 else str(round_result.opponent)
     color = round_result.color.value if round_result.color is not None else "-"
     result = round_result.result.value if round_result.result is not None else " "
     return place(
-        right(ROUND_OPPONENT, f"{round_result.opponent:04d}"),
+        right(ROUND_OPPONENT, opponent),
         left(ROUND_COLOR, color),
         left(ROUND_RESULT, result),
     )

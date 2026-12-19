@@ -246,7 +246,7 @@ def test_rounds_keep_their_position() -> None:
 @pytest.mark.parametrize("file_format", list(Format))
 def test_player_record_is_written_by_column(file_format: Format) -> None:
     """The writer reproduces a player record exactly."""
-    line = player_line("0002 w 1", "0000 - H")
+    line = player_line("   2 w 1", "0000 - H")
     assert unix(dumps(loads(line), file_format)) == text_of(line)
 
 

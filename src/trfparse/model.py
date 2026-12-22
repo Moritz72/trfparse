@@ -92,6 +92,15 @@ class ForbiddenGroup:
     last_round: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Bye:
+    """A bye of a player or team for one round, or a known absence (zero points)."""
+
+    number: int
+    round_number: int
+    result: Result = Result.ZERO_POINT_BYE
+
+
 @dataclass(slots=True)
 class Tournament:
     """A tournament, independent of the file format."""
@@ -123,6 +132,6 @@ class Tournament:
     teams: list[Team] = field(default_factory=list)
     accelerations: list[Acceleration] = field(default_factory=list)
     forbidden_groups: list[ForbiddenGroup] = field(default_factory=list)
-    # The next two are only written by TRF(x)
-    absent_players: list[int] = field(default_factory=list)
+    byes: list[Bye] = field(default_factory=list)
+    # Only written by TRF(x)
     use_ranking_id: bool = False

@@ -1,5 +1,6 @@
 from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import replace
 from enum import StrEnum
 from itertools import groupby
 
@@ -10,6 +11,9 @@ from trfparse.layout import (
     ACCELERATION_LAST_NUMBER,
     ACCELERATION_LAST_ROUND,
     ACCELERATION_POINTS,
+    BYE_NUMBERS,
+    BYE_ROUND,
+    BYE_TYPE,
     COUNT_FIELDS,
     DEFAULT_POINTS,
     FIRST_ROUND_COLUMN,
@@ -29,6 +33,7 @@ from trfparse.layout import (
     PLAYER_RATING,
     PLAYER_SEX,
     PLAYER_TITLE,
+    REQUESTED_BYES,
     ROUND_COLOR,
     ROUND_DATE,
     ROUND_OPPONENT,
@@ -51,7 +56,15 @@ from trfparse.layout import (
     TEAM_STRENGTH,
     TEXT_FIELDS,
 )
-from trfparse.model import Player, RoundResult, Team, Tournament, TrfError
+from trfparse.model import (
+    Player,
+    Result,
+    RoundResult,
+    Team,
+    Tournament,
+    TrfError,
+)
+from trfparse.validation import matches_bye, points_times_ten
 
 
 class Format(StrEnum):
@@ -66,7 +79,7 @@ def dumps(tournament: Tournament, file_format: Format = Format.TRF26) -> str:
     if file_format is Format.TRFX:
         lines = [
             *_header(tournament, _trfx_settings(tournament)),
-            *map(_player_line, tournament.players),
+            *map(_player_line, _players_with_byes(tournament)),
             *map(_team_line_013, tournament.teams),
             *_trfx_references(tournament),
         ]
@@ -75,6 +88,7 @@ def dumps(tournament: Tournament, file_format: Format = Format.TRF26) -> str:
             *_header(tournament, _trf26_settings(tournament)),
             *map(_player_line, tournament.players),
             *map(_team_line_310, tournament.teams),
+            *_bye_lines_240(tournament),
             *_acceleration_lines_250(tournament),
             *_forbidden_lines_260(tournament),
         ]
@@ -189,6 +203,53 @@ def _player_line(player: Player) -> str:
     )
 
 
+def _players_with_byes(tournament: Tournament) -> list[Player]:
+    """
+    Return copies of the players whose byes are part of their rounds and points.
+
+    TRF(x) has no record for byes, so those of upcoming rounds go into the round
+    results. The tournament itself is not changed.
+    """
+    if tournament.teams:
+        _check_team_byes_recorded(tournament)
+        return tournament.players
+    players = {
+        player.number: replace(player, rounds=list(player.rounds))
+        for player in tournament.players
+    }
+    for bye in sorted(tournament.byes, key=lambda bye: bye.round_number):
+        player = players.get(bye.number)
+        if player is None or bye.round_number < 1 or bye.result not in REQUESTED_BYES:
+            msg = f"cannot write the bye {bye} into the round results"
+            raise TrfError(msg)
+        index = bye.round_number - 1
+        player.rounds += [RoundResult()] * (bye.round_number - len(player.rounds))
+        if player.rounds[index] == RoundResult():
+            player.rounds[index] = RoundResult(result=bye.result)
+            points = points_times_ten(bye.result, None, tournament.scoring)
+            player.points = (round(player.points * 10) + points) / 10
+        elif not matches_bye(player.rounds[index], bye):
+            msg = (
+                f"the bye of starting number '{bye.number}' in round "
+                f"{bye.round_number} does not match the round result"
+            )
+            raise TrfError(msg)
+    return list(players.values())
+
+
+def _check_team_byes_recorded(tournament: Tournament) -> None:
+    """Refuse team byes that the round results of the members do not cover yet."""
+    rounds_played = {player.number: len(player.rounds) for player in tournament.players}
+    members = {team.number: team.players for team in tournament.teams}
+    for bye in tournament.byes:
+        if bye.number not in members or any(
+            rounds_played.get(number, 0) < bye.round_number
+            for number in members[bye.number]
+        ):
+            msg = f"TRF(x) cannot express the upcoming bye of team '{bye.number}'"
+            raise TrfError(msg)
+
+
 def _team_line_013(team: Team) -> str:
     """Return the 013 record of a team."""
     return place(
@@ -211,6 +272,25 @@ def _team_line_310(team: Team) -> str:
         right(TEAM_RANK, team.rank),
         *number_list(TEAM_PLAYERS, team.players),
     )
+
+
+def _bye_lines_240(tournament: Tournament) -> Iterator[str]:
+    """Yield one 240 record per round and type of bye."""
+    numbers_by_round_and_type: defaultdict[tuple[int, Result], list[int]] = defaultdict(
+        list
+    )
+    for bye in tournament.byes:
+        if bye.result not in REQUESTED_BYES:
+            msg = f"the result {bye.result.value!r} is not a bye of the 240 record"
+            raise TrfError(msg)
+        numbers_by_round_and_type[bye.round_number, bye.result].append(bye.number)
+    for (round_number, result), numbers in sorted(numbers_by_round_and_type.items()):
+        yield place(
+            (TAG.first, "240"),
+            left(BYE_TYPE, result.value),
+            right(BYE_ROUND, round_number),
+            *number_list(BYE_NUMBERS, sorted(numbers)),
+        )
 
 
 def _acceleration_lines_250(tournament: Tournament) -> Iterator[str]:
@@ -256,7 +336,7 @@ def _forbidden_lines_260(tournament: Tournament) -> Iterator[str]:
 
 
 def _trfx_references(tournament: Tournament) -> Iterator[str]:
-    """Yield the XXA, XXP and XXZ records, which refer to players."""
+    """Yield the XXA and XXP records, which refer to players."""
     points_by_number: defaultdict[int, dict[int, float]] = defaultdict(dict)
     for acceleration in tournament.accelerations:
         points_by_number[acceleration.number][acceleration.round_number] = (
@@ -278,5 +358,3 @@ def _trfx_references(tournament: Tournament) -> Iterator[str]:
             msg = "TRF(x) cannot limit forbidden groups to certain rounds"
             raise TrfError(msg)
         yield "XXP " + " ".join(map(str, group.numbers))
-    if tournament.absent_players:
-        yield "XXZ " + " ".join(map(str, tournament.absent_players))

@@ -2,6 +2,7 @@ from pathlib import Path
 
 from trfparse.model import (
     Acceleration,
+    Bye,
     Color,
     ConsistencyError,
     ForbiddenGroup,
@@ -18,6 +19,7 @@ from trfparse.writer import Format, dumps
 
 __all__ = [
     "Acceleration",
+    "Bye",
     "Color",
     "ConsistencyError",
     "ForbiddenGroup",

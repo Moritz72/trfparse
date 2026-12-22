@@ -2,6 +2,7 @@ from collections.abc import Mapping
 
 from trfparse.layout import DEFAULT_POINTS
 from trfparse.model import (
+    Bye,
     Color,
     ConsistencyError,
     Player,
@@ -72,6 +73,7 @@ def validate(tournament: Tournament) -> None:
     _check_points(tournament)
     _check_games(tournament.players)
     _check_teams(tournament)
+    _check_byes(tournament)
     _check_accelerations(tournament)
     _check_forbidden_groups(tournament)
 
@@ -124,7 +126,7 @@ def _check_round_shapes(players: list[Player]) -> None:
                 raise ConsistencyError(msg)
 
 
-def _points_times_ten(
+def points_times_ten(
     result: Result, color: Color | None, scoring: Mapping[str, float]
 ) -> int:
     """Return the points awarded for a result, times ten."""
@@ -145,7 +147,7 @@ def _check_points(tournament: Tournament) -> None:
     """Check that the points of every player match the sum over their results."""
     for player in tournament.players:
         calculated = sum(
-            _points_times_ten(
+            points_times_ten(
                 round_result.result, round_result.color, tournament.scoring
             )
             for round_result in player.rounds
@@ -225,6 +227,46 @@ def _check_teams(tournament: Tournament) -> None:
                     f"Team '{team.number}' refers to unknown starting number '{number}'"
                 )
                 raise ConsistencyError(msg)
+
+
+def matches_bye(round_result: RoundResult, bye: Bye) -> bool:
+    """Check a recorded round against a bye; a blank result is a zero-point bye."""
+    result = round_result.result or Result.ZERO_POINT_BYE
+    return round_result.opponent == _NO_OPPONENT and result == bye.result
+
+
+def _check_byes(tournament: Tournament) -> None:
+    """Check that byes refer to existing entries and agree with the round results."""
+    known = _known_numbers(tournament)
+    # In team tournaments, the numbers of byes refer to teams
+    players = (
+        {}
+        if tournament.teams
+        else {player.number: player for player in tournament.players}
+    )
+    for bye in tournament.byes:
+        if not _is_valid_round(bye.round_number, tournament):
+            msg = (
+                f"Bye for starting number '{bye.number}' "
+                f"refers to invalid round {bye.round_number}"
+            )
+            raise ConsistencyError(msg)
+        if bye.number not in known:
+            msg = (
+                f"Bye in round {bye.round_number} "
+                f"refers to unknown starting number '{bye.number}'"
+            )
+            raise ConsistencyError(msg)
+        player = players.get(bye.number)
+        # Rounds that are not in the results yet cannot contradict a bye
+        if player is None or bye.round_number > len(player.rounds):
+            continue
+        if not matches_bye(player.rounds[bye.round_number - 1], bye):
+            msg = (
+                f"Bye of starting number '{bye.number}' in round "
+                f"{bye.round_number} does not match the round result"
+            )
+            raise ConsistencyError(msg)
 
 
 def _check_accelerations(tournament: Tournament) -> None:

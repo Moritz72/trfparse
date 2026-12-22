@@ -14,6 +14,9 @@ from trfparse.layout import (
     ACCELERATION_LAST_NUMBER,
     ACCELERATION_LAST_ROUND,
     ACCELERATION_POINTS,
+    BYE_NUMBERS,
+    BYE_ROUND,
+    BYE_TYPE,
     COUNT_FIELDS,
     DEFAULT_POINTS,
     FIRST_ROUND_COLUMN,
@@ -33,6 +36,7 @@ from trfparse.layout import (
     PLAYER_RATING,
     PLAYER_SEX,
     PLAYER_TITLE,
+    REQUESTED_BYES,
     ROUND_COLOR,
     ROUND_OPPONENT,
     ROUND_RESULT,
@@ -54,6 +58,7 @@ from trfparse.layout import (
 )
 from trfparse.model import (
     Acceleration,
+    Bye,
     Color,
     ForbiddenGroup,
     Player,
@@ -71,12 +76,19 @@ _XXC_COLORS = {"white1": Color.WHITE, "black1": Color.BLACK}
 def loads(text: str) -> Tournament:
     """Parse the text of a TRF(x) or TRF26 file."""
     tournament = Tournament()
+    absent_players: list[int] = []
     for number, line in enumerate(text.splitlines(), start=1):
+        record = line.lstrip()
         try:
-            _read_line(tournament, line.lstrip())
+            if record.startswith("XXZ"):
+                # The round is only known once all players have been read
+                absent_players.extend(map(int, body(record).split()))
+            else:
+                _read_line(tournament, record)
         except ValueError as error:
             msg = f"line {number}: {error}"
             raise TrfError(msg) from error
+    _add_absent_players(tournament, absent_players)
     return tournament
 
 
@@ -255,9 +267,25 @@ def _read_forbidden_xxp(tournament: Tournament, line: str) -> None:
     )
 
 
-def _read_absent_players(tournament: Tournament, line: str) -> None:
-    """Read the players that miss the round to be paired (XXZ)."""
-    tournament.absent_players.extend(map(int, body(line).split()))
+def _read_byes(tournament: Tournament, line: str) -> None:
+    """Read the players or teams that get a bye of one type in one round (240)."""
+    result = Result(cut(line, BYE_TYPE).upper())
+    if result not in REQUESTED_BYES:
+        msg = f"unknown bye type {result.value!r}"
+        raise ValueError(msg)
+    round_number = int(cut(line, BYE_ROUND))
+    tournament.byes.extend(
+        Bye(number, round_number, result) for number in numbers_from(line, BYE_NUMBERS)
+    )
+
+
+def _add_absent_players(tournament: Tournament, numbers: list[int]) -> None:
+    """Add XXZ entries as zero-point byes in the next round of each player."""
+    rounds_played = {player.number: len(player.rounds) for player in tournament.players}
+    for number in numbers:
+        bye = Bye(number, rounds_played.get(number, 0) + 1)
+        if bye not in tournament.byes:
+            tournament.byes.append(bye)
 
 
 _HANDLERS: dict[str, Callable[[Tournament, str], None]] = {
@@ -268,6 +296,7 @@ _HANDLERS: dict[str, Callable[[Tournament, str], None]] = {
     "142": _read_rounds,
     "152": _read_initial_color,
     "162": _read_scoring,
+    "240": _read_byes,
     "250": _read_acceleration_250,
     "260": _read_forbidden_260,
     "310": _read_team_310,
@@ -276,5 +305,4 @@ _HANDLERS: dict[str, Callable[[Tournament, str], None]] = {
     "XXP": _read_forbidden_xxp,
     "XXR": _read_rounds,
     "XXS": _read_scoring_options,
-    "XXZ": _read_absent_players,
 }

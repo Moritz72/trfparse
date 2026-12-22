@@ -1,9 +1,11 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from trfparse import (
     Acceleration,
+    Bye,
     Color,
     ForbiddenGroup,
     Format,
@@ -415,23 +417,90 @@ def test_forbidden_group_with_rounds_is_refused_in_trfx() -> None:
 
 
 def test_trfx_options() -> None:
-    """The JaVaFo records are read and written back."""
+    """The JaVaFo records are read."""
     text = text_of("XXC rank black1", "XXR 7", "XXZ 4 9", "XXZ 12")
     tournament = loads(text)
     assert tournament == Tournament(
         rounds=7,
         initial_color=Color.BLACK,
-        absent_players=[4, 9, 12],
+        byes=[Bye(4, 1), Bye(9, 1), Bye(12, 1)],
         use_ranking_id=True,
     )
-    assert unix(dumps(tournament, Format.TRFX)) == text_of(
-        "XXC rank black1", "XXR 7", "XXZ 4 9 12"
+
+
+def test_xxz_is_a_bye_in_the_next_round_of_the_player() -> None:
+    """XXZ may precede the players and is merged with the 240 records."""
+    tournament = loads(text_of("XXZ 1", "240 Z 002    1", player_line("0000 - H")))
+    assert tournament.byes == [Bye(1, 2)]
+    assert "240 Z   2    1" in dumps(tournament, Format.TRF26)
+    written = dumps(tournament, Format.TRFX)
+    assert "XXZ" not in written
+    assert loads(written).players[0].rounds[1] == RoundResult(
+        result=Result.ZERO_POINT_BYE
     )
 
 
-def test_trfx_only_options_are_not_written_as_trf26() -> None:
-    """Absent players and ranking by position have no TRF26 record."""
-    tournament = Tournament(absent_players=[4], use_ranking_id=True)
+def test_byes_are_read_and_written() -> None:
+    """240 records hold one type of bye in one round."""
+    text = text_of("240 H   3   26   47", "240 F   4    5")
+    tournament = loads(text)
+    assert tournament.byes == [
+        Bye(26, 3, Result.HALF_POINT_BYE),
+        Bye(47, 3, Result.HALF_POINT_BYE),
+        Bye(5, 4, Result.FULL_POINT_BYE),
+    ]
+    assert unix(dumps(tournament)) == text
+
+
+def test_upcoming_byes_become_round_results_in_trfx() -> None:
+    """Upcoming byes are written as rounds and counted in the points."""
+    tournament = Tournament(
+        players=[Player(1, "Doe, Jane")],
+        byes=[Bye(1, 3, Result.FULL_POINT_BYE), Bye(1, 1, Result.HALF_POINT_BYE)],
+    )
+    player = loads(dumps(tournament, Format.TRFX)).players[0]
+    assert player == replace(tournament.players[0], points=1.5, rounds=player.rounds)
+    assert player.rounds == [
+        RoundResult(result=Result.HALF_POINT_BYE),
+        RoundResult(),
+        RoundResult(result=Result.FULL_POINT_BYE),
+    ]
+    assert tournament.players == [Player(1, "Doe, Jane")]
+
+
+def test_recorded_byes_are_not_counted_twice_in_trfx() -> None:
+    """A bye that the rounds already show does not change the points."""
+    player = Player(
+        1, "Doe, Jane", points=0.5, rounds=[RoundResult(result=Result.HALF_POINT_BYE)]
+    )
+    tournament = Tournament(players=[player], byes=[Bye(1, 1, Result.HALF_POINT_BYE)])
+    assert loads(dumps(tournament, Format.TRFX)).players == [player]
+
+
+@pytest.mark.parametrize(
+    "tournament",
+    [
+        Tournament(byes=[Bye(1, 1)]),
+        Tournament(
+            players=[Player(1, "Doe, Jane")],
+            byes=[Bye(1, 1), Bye(1, 1, Result.HALF_POINT_BYE)],
+        ),
+        Tournament(
+            players=[Player(1, "Doe, Jane")],
+            teams=[Team(1, "One", [1])],
+            byes=[Bye(1, 1)],
+        ),
+    ],
+)
+def test_byes_that_cannot_be_rounds_are_refused(tournament: Tournament) -> None:
+    """Unknown players, contradictions and upcoming team byes raise."""
+    with pytest.raises(TrfError, match="bye"):
+        dumps(tournament, Format.TRFX)
+
+
+def test_ranking_by_position_is_not_written_as_trf26() -> None:
+    """Ranking by position has no TRF26 record."""
+    tournament = Tournament(use_ranking_id=True)
     assert dumps(tournament, Format.TRF26) == ""
 
 
@@ -441,7 +510,6 @@ def test_unsupported_records_are_ignored() -> None:
         "### a comment",
         "801 03 GEO 19 32.5 FFFF 16 w 11=0 1254",
         "802 3 GEO 19.0 32.5 FPB 4.0 16 w 2.5",
-        "240 H 003 026 047",
         "299 + 2.0 2.5",
         "",
         "ZZZ unknown",
@@ -459,6 +527,7 @@ def test_unsupported_records_are_ignored() -> None:
         ("162  W", "line 1"),
         ("XXC fast", "unknown XXC option"),
         ("152 X", "line 1"),
+        ("240 U 001    1", "unknown bye type"),
         ("062 many", "line 1"),
     ],
 )

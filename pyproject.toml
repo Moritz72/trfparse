@@ -1,6 +1,6 @@
 [project]
 name = "trfparse"
-version = "0.2.1"
+version = "0.3.0"
 description = "Parser and writer for TRF(x) and TRF26 files"
 readme = "README.md"
 authors = [{ name = "Moritz Eckert", email = "MoritzEckert@web.de" }]

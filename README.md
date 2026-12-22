@@ -27,9 +27,11 @@ dump(tournament_16, Path("tournament.trfx"), Format.TRFX)
 ## Scope
 
 - Header records, players with their round results, and team rosters (`013` / `310`).
-- Scoring system (`XXS` / `162`), accelerations (`XXA` / `250`), forbidden pairs (`XXP` / `260`), number of rounds (`XXR` / `142`) and initial colour (`XXC white1|black1` / `152`).
-- TRF(x) only: `XXC rank` and `XXZ`; they are ignored when writing TRF26.
-- Everything else is skipped on reading, including comments, `162` symbol `X`, match points of `250`, national rating records, `172`, `362`, and the other team records (`240`, `299`, `300`, `320`, `330`, `801`, `802`).
+- Scoring system (`XXS` / `162`), accelerations (`XXA` / `250`), forbidden pairs (`XXP` / `260`), byes and absences (`XXZ` / `240`), number of rounds (`XXR` / `142`) and initial colour (`XXC white1|black1` / `152`).
+- TRF(x) only: `XXC rank`; it is ignored when writing TRF26.
+- `XXZ` is read as a zero-point bye in the next round of the player, that is, the round after their last recorded one. It is never written.
+- When writing TRF(x), upcoming byes go into the round results and are added to the points. Upcoming team byes cannot be written.
+- Everything else is skipped on reading, including comments, `162` symbol `X`, match points of `250`, national rating records, `172`, `362`, and the other team records (`299`, `300`, `320`, `330`, `801`, `802`).
 - Dates are kept as the text of the file, so TRF(x) dates in `YY/MM/DD` are not converted to the `YYYY/MM/DD` of TRF26.
 - Trailing rounds without any data are not kept.
 - Writing raises `TrfError` where a format cannot express the data, for example forbidden groups limited to certain rounds in TRF(x).
@@ -44,5 +46,6 @@ dump(tournament_16, Path("tournament.trfx"), Format.TRFX)
 - the points of a player differ from the sum over their results, using the scoring system of the tournament (blank results count as nothing),
 - the opponents disagree on a game: the opponent is unknown, has no entry, names somebody else, reports an incompatible result, or has the same colour. Games without an opponent, such as unopposed forfeits, and byes are not checked,
 - a team lists a player that does not exist,
+- a bye refers to an invalid round or an unknown starting number, or differs from the result of that round (rounds without results yet are fine; in team tournaments the results are not compared),
 - an acceleration refers to a round below 1 or beyond the number of rounds (the upper limit is skipped if the number of rounds is unknown), or to a starting number that is neither a player nor a team,
 - a forbidden group refers to an unknown starting number or an invalid round, or its first round is after its last round.

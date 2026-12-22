@@ -1,5 +1,7 @@
 from typing import NamedTuple, Self
 
+from trfparse.model import Result
+
 
 class Column(NamedTuple):
     """First and last column (1-based, inclusive) of a field."""
@@ -70,6 +72,9 @@ DEFAULT_POINTS = {
     "PAB": 1.0,
 }
 
+# Byes that the 240 record can express
+REQUESTED_BYES = (Result.FULL_POINT_BYE, Result.HALF_POINT_BYE, Result.ZERO_POINT_BYE)
+
 TAG = Column(1, 3)
 
 PLAYER_NUMBER = Column(5, 8)
@@ -122,6 +127,10 @@ PLAYER_ACCELERATION_POINTS = Column(10, 13)
 FORBIDDEN_FIRST_ROUND = Column(5, 7)
 FORBIDDEN_LAST_ROUND = Column(9, 11)
 FORBIDDEN_NUMBERS = 13
+
+BYE_TYPE = Column(5, 5)
+BYE_ROUND = Column(7, 9)
+BYE_NUMBERS = 11
 
 # Scoring symbols repeat every SCORING_STEP columns
 SCORING_SYMBOL = Column(6, 6)

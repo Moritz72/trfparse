@@ -4,6 +4,7 @@ import pytest
 
 from trfparse import (
     Acceleration,
+    Bye,
     Color,
     ConsistencyError,
     ForbiddenGroup,
@@ -421,6 +422,33 @@ def test_contradictions_are_reported(
     with pytest.raises(ConsistencyError) as error:
         validate(subject)
     assert str(error.value) == message
+
+
+def test_matching_and_future_byes_are_valid() -> None:
+    """Byes may repeat a result or refer to a round without results."""
+    subject = tournament()
+    subject.rounds = 3
+    subject.players[1].rounds[1] = RoundResult(0, None, Result.HALF_POINT_BYE)
+    subject.players[1].points = 0.5
+    subject.byes = [Bye(2, 2, Result.HALF_POINT_BYE), Bye(1, 3)]
+    validate(subject)
+
+
+@pytest.mark.parametrize(
+    ("bye", "message"),
+    [
+        (Bye(1, 1), "does not match the round result"),
+        (Bye(2, 2, Result.HALF_POINT_BYE), "does not match the round result"),
+        (Bye(1, 3), "refers to invalid round 3"),
+        (Bye(9, 1), "refers to unknown starting number '9'"),
+    ],
+)
+def test_wrong_byes_are_reported(bye: Bye, message: str) -> None:
+    """Byes must agree with the players and their results."""
+    subject = tournament()
+    subject.byes = [bye]
+    with pytest.raises(ConsistencyError, match=message):
+        validate(subject)
 
 
 def test_consistency_errors_are_trf_errors() -> None:
